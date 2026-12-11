@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#1e90ff">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="apple-touch-icon" href="/static/icon-192.png">
+  <link rel="stylesheet" href="/static/style.css">
+  <title>UISP Monitor</title>
+</head>
+<body>
+
+  <!-- Header -->
+  <div class="header">
+    <h1>UISP Monitor</h1>
+    <div class="status" id="statusText">Disconnected</div>
+  </div>
+
+  <!-- Tab: Devices -->
+  <div class="tab-content active" id="tab-devices">
+    <!-- Summary -->
+    <div class="summary" id="summaryCards" style="display:none">
+      <div class="summary-card total">
+        <div class="number" id="totalCount">0</div>
+        <div class="label">Total</div>
+      </div>
+      <div class="summary-card online">
+        <div class="number" id="onlineCount">0</div>
+        <div class="label">Online</div>
+      </div>
+      <div class="summary-card offline">
+        <div class="number" id="offlineCount">0</div>
+        <div class="label">Offline</div>
+      </div>
+    </div>
+
+    <!-- Search -->
+    <div class="search-bar" id="searchBar" style="display:none">
+      <input type="text" id="searchInput" placeholder="Search devices...">
+    </div>
+
+    <!-- Device list -->
+    <div class="device-list" id="deviceList"></div>
+
+    <!-- Empty state (not connected) -->
+    <div class="empty" id="emptyState">
+      <div class="icon">&#128225;</div>
+      <div class="title">Connect to UISP</div>
+      <p>Tap Settings to enter your UISP host and API token</p>
+    </div>
+
+    <!-- Device detail overlay -->
+    <div class="detail-view" id="detailView">
+      <div class="detail-header">
+        <button class="detail-back" onclick="closeDetail()">&larr; Back</button>
+        <button class="btn btn-small btn-danger" id="rebootBtn" onclick="confirmReboot()">Reboot</button>
+      </div>
+      <div id="detailContent"></div>
+    </div>
+  </div>
+
+  <!-- Tab: Alerts -->
+  <div class="tab-content" id="tab-alerts">
+    <div class="alerts-toolbar">
+      <button class="btn btn-small btn-outline" onclick="clearAlerts()">Clear All</button>
+    </div>
+    <div class="alerts-list" id="alertsList">
+      <div class="empty">
+        <div class="icon">&#128276;</div>
+        <div class="title">No alerts yet</div>
+        <p>You'll see notifications here when devices go offline</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tab: Settings -->
+  <div class="tab-content" id="tab-settings">
+    <div class="connect-form show">
+      <div class="settings-section">
+        <h3>UISP Connection</h3>
+        <input type="text" id="hostInput" placeholder="UISP Host (e.g. 192.168.1.1)">
+        <input type="password" id="tokenInput" placeholder="API Token">
+        <button class="btn" id="connectBtn" onclick="connect()">Connect</button>
+        <div style="height:10px"></div>
+        <button class="btn btn-outline" id="disconnectBtn" onclick="disconnect()" style="display:none">Disconnect</button>
+      </div>
+      <div class="settings-section">
+        <h3>Info</h3>
+        <div class="settings-item">
+          <span class="label">Refresh interval</span>
+          <span class="value">30 seconds</span>
+        </div>
+        <div class="settings-item">
+          <span class="label">Notifications</span>
+          <span class="value" id="notifStatus">Off</span>
+        </div>
+        <button class="btn btn-small btn-outline" onclick="enableNotifications()" id="notifBtn" style="margin-top:8px">
+          Enable Notifications
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bottom tabs -->
+  <div class="tabs">
+    <button class="tab active" onclick="switchTab('devices')" id="btn-devices">
+      <span class="tab-icon">&#128225;</span>
+      Devices
+    </button>
+    <button class="tab" onclick="switchTab('alerts')" id="btn-alerts">
+      <span class="tab-icon">&#128276;</span>
+      Alerts
+      <span class="badge" id="alertBadge">0</span>
+    </button>
+    <button class="tab" onclick="switchTab('settings')" id="btn-settings">
+      <span class="tab-icon">&#9881;</span>
+      Settings
+    </button>
+  </div>
+
+  <!-- Confirm modal -->
+  <div class="modal-overlay" id="rebootModal">
+    <div class="modal">
+      <h3>Reboot Device?</h3>
+      <p id="rebootModalText">This will restart the device.</p>
+      <div class="modal-buttons">
+        <button class="btn btn-outline" onclick="closeModal()">Cancel</button>
+        <button class="btn btn-danger" onclick="doReboot()">Reboot</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+let devices = [];
+let alerts = [];
+let selectedDevice = null;
+let connected = false;
+let pollTimer = null;
+let unseenAlerts = 0;
+
+// Tab switching
+function switchTab(name) {
+  document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+  document.querySelectorAll('.tab').forEach(el => el.classList.remove('active'));
+  document.getElementById('tab-' + name).classList.add('active');
+  document.getElementById('btn-' + name).classList.add('active');
+  if (name === 'alerts') {
+    unseenAlerts = 0;
+    updateAlertBadge();
+  }
+  closeDetail();
+}
+
+// Connect
+async function connect() {
+  const host = document.getElementById('hostInput').value.trim();
+  const token = document.getElementById('tokenInput').value.trim();
+  if (!host || !token) return alert('Enter host and token');
+
+  document.getElementById('connectBtn').innerHTML = '<span class="spinner"></span>';
+
+  try {
+    const resp = await fetch('/api/connect', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({host, token})
+    });
+    const data = await resp.json();
+
+    if (data.ok) {
+      connected = true;
+      document.getElementById('statusText').textContent = data.message;
+      document.getElementById('disconnectBtn').style.display = 'block';
+      devices = data.devices || [];
+      renderDevices();
+      startPolling();
+      switchTab('devices');
+    } else {
+      alert(data.message);
+    }
+  } catch (e) {
+    alert('Connection error: ' + e.message);
+  }
+
+  document.getElementById('connectBtn').textContent = 'Connect';
+}
+
+async function disconnect() {
+  await fetch('/api/disconnect', {method: 'POST'});
+  connected = false;
+  devices = [];
+  document.getElementById('statusText').textContent = 'Disconnected';
+  document.getElementById('disconnectBtn').style.display = 'none';
+  document.getElementById('summaryCards').style.display = 'none';
+  document.getElementById('searchBar').style.display = 'none';
+  document.getElementById('deviceList').innerHTML = '';
+  document.getElementById('emptyState').style.display = 'block';
+  stopPolling();
+}
+
+// Load saved config
+async function loadConfig() {
+  try {
+    const resp = await fetch('/api/config');
+    const cfg = await resp.json();
+    if (cfg.host) document.getElementById('hostInput').value = cfg.host;
+    if (cfg.token) document.getElementById('tokenInput').value = cfg.token;
+  } catch(e) {}
+}
+
+// Polling
+function startPolling() {
+  stopPolling();
+  pollTimer = setInterval(fetchDevices, 30000);
+}
+
+function stopPolling() {
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+}
+
+async function fetchDevices() {
+  try {
+    const resp = await fetch('/api/devices');
+    const data = await resp.json();
+    if (data.connected) {
+      connected = true;
+      devices = data.devices;
+      document.getElementById('statusText').textContent = 'Last refresh: ' + data.lastRefresh;
+      renderDevices();
+    }
+    // Check alerts
+    const aResp = await fetch('/api/alerts');
+    const aData = await aResp.json();
+    const newCount = aData.alerts.length - alerts.length;
+    if (newCount > 0) {
+      unseenAlerts += newCount;
+      updateAlertBadge();
+      // Browser notification for offline alerts
+      const newAlerts = aData.alerts.slice(0, newCount);
+      newAlerts.forEach(a => {
+        if (a.type === 'red' && Notification.permission === 'granted') {
+          new Notification('Antenna Down', {body: a.message, icon: '/static/icon-192.png'});
+        }
+      });
+    }
+    alerts = aData.alerts;
+    renderAlerts();
+  } catch(e) {}
+}
+
+// Render devices
+function renderDevices() {
+  const list = document.getElementById('deviceList');
+  const search = document.getElementById('searchInput').value.toLowerCase();
+
+  document.getElementById('emptyState').style.display = 'none';
+  document.getElementById('summaryCards').style.display = 'grid';
+  document.getElementById('searchBar').style.display = 'block';
+
+  const online = devices.filter(d => d.status === 'online').length;
+  document.getElementById('totalCount').textContent = devices.length;
+  document.getElementById('onlineCount').textContent = online;
+  document.getElementById('offlineCount').textContent = devices.length - online;
+
+  const filtered = devices.filter(d => {
+    if (!search) return true;
+    return (d.name + ' ' + d.model + ' ' + d.ip).toLowerCase().includes(search);
+  });
+
+  // Sort: offline first
+  filtered.sort((a, b) => {
+    if (a.status === 'offline' && b.status !== 'offline') return -1;
+    if (b.status === 'offline' && a.status !== 'offline') return 1;
+    return a.name.localeCompare(b.name);
+  });
+
+  list.innerHTML = filtered.map(d => `
+    <div class="device-card" onclick="showDetail('${d.id}')">
+      <div class="device-info">
+        <div class="device-name">${esc(d.name)}</div>
+        <div class="device-meta">
+          ${esc(d.model)} &middot; ${esc(d.ip)}<br>
+          ${esc(d.frequency)} &middot; ${esc(d.uptime)} &middot; ${d.clients} clients
+        </div>
+      </div>
+      <div class="device-status">
+        <span class="status-dot ${d.status}"></span>
+        <span class="status-text ${d.status}">${d.status.toUpperCase()}</span>
+        <div class="signal-bar">${esc(d.signal)}</div>
+      </div>
+    </div>
+  `).join('');
+}
+
+// Detail view
+function showDetail(id) {
+  const d = devices.find(x => x.id === id);
+  if (!d) return;
+  selectedDevice = d;
+
+  const html = `
+    <div class="detail-section">
+      <h3>Device</h3>
+      <div class="detail-row"><span class="label">Name</span><span>${esc(d.name)}</span></div>
+      <div class="detail-row"><span class="label">Model</span><span>${esc(d.model)}</span></div>
+      <div class="detail-row"><span class="label">IP</span><span>${esc(d.ip)}</span></div>
+      <div class="detail-row"><span class="label">MAC</span><span>${esc(d.mac)}</span></div>
+      <div class="detail-row"><span class="label">Firmware</span><span>${esc(d.firmware)}</span></div>
+      <div class="detail-row"><span class="label">Status</span>
+        <span class="status-text ${d.status}">${d.status.toUpperCase()}</span></div>
+    </div>
+    <div class="detail-section">
+      <h3>Radio</h3>
+      <div class="detail-row"><span class="label">Frequency</span><span>${esc(d.frequency)}</span></div>
+      <div class="detail-row"><span class="label">Signal</span><span>${esc(d.signal)}</span></div>
+      <div class="detail-row"><span class="label">Noise Floor</span><span>${d.noiseFloor} dBm</span></div>
+      <div class="detail-row"><span class="label">TX Rate</span><span>${d.txRate}</span></div>
+      <div class="detail-row"><span class="label">RX Rate</span><span>${d.rxRate}</span></div>
+      <div class="detail-row"><span class="label">Channel Width</span><span>${d.channelWidth} MHz</span></div>
+      <div class="detail-row"><span class="label">Distance</span><span>${d.distance} m</span></div>
+      <div class="detail-row"><span class="label">TX Power</span><span>${d.txPower} dBm</span></div>
+    </div>
+    <div class="detail-section">
+      <h3>Performance</h3>
+      <div class="detail-row"><span class="label">Uptime</span><span>${esc(d.uptime)}</span></div>
+      <div class="detail-row"><span class="label">Clients</span><span>${d.clients}</span></div>
+      <div class="detail-row"><span class="label">CPU</span><span>${d.cpu}%</span></div>
+      <div class="detail-row"><span class="label">RAM</span><span>${d.ram}%</span></div>
+    </div>
+  `;
+
+  document.getElementById('detailContent').innerHTML = html;
+  document.getElementById('detailView').classList.add('show');
+}
+
+function closeDetail() {
+  document.getElementById('detailView').classList.remove('show');
+  selectedDevice = null;
+}
+
+function confirmReboot() {
+  if (!selectedDevice) return;
+  document.getElementById('rebootModalText').textContent =
+    `Reboot ${selectedDevice.name}? The device will go offline briefly.`;
+  document.getElementById('rebootModal').classList.add('show');
+}
+
+function closeModal() {
+  document.getElementById('rebootModal').classList.remove('show');
+}
+
+async function doReboot() {
+  closeModal();
+  if (!selectedDevice) return;
+
+  try {
+    const resp = await fetch('/api/reboot', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({id: selectedDevice.id, name: selectedDevice.name})
+    });
+    const data = await resp.json();
+    alert(data.message);
+  } catch(e) {
+    alert('Reboot error: ' + e.message);
+  }
+}
+
+// Alerts
+function renderAlerts() {
+  const list = document.getElementById('alertsList');
+  if (alerts.length === 0) {
+    list.innerHTML = `<div class="empty">
+      <div class="icon">&#128276;</div>
+      <div class="title">No alerts yet</div>
+      <p>You'll see notifications here when devices go offline</p>
+    </div>`;
+    return;
+  }
+  list.innerHTML = alerts.map(a => `
+    <div class="alert-item ${a.type}">
+      <div class="alert-time">${esc(a.time)}</div>
+      <div class="alert-msg ${a.type}">${esc(a.message)}</div>
+    </div>
+  `).join('');
+}
+
+async function clearAlerts() {
+  await fetch('/api/alerts/clear', {method: 'POST'});
+  alerts = [];
+  unseenAlerts = 0;
+  updateAlertBadge();
+  renderAlerts();
+}
+
+function updateAlertBadge() {
+  const badge = document.getElementById('alertBadge');
+  if (unseenAlerts > 0) {
+    badge.textContent = unseenAlerts;
+    badge.classList.add('show');
+  } else {
+    badge.classList.remove('show');
+  }
+}
+
+// Notifications
+function enableNotifications() {
+  if ('Notification' in window) {
+    Notification.requestPermission().then(perm => {
+      document.getElementById('notifStatus').textContent =
+        perm === 'granted' ? 'On' : 'Denied';
+    });
+  } else {
+    alert('Notifications not supported on this browser');
+  }
+}
+
+function esc(s) {
+  if (s == null) return '-';
+  const div = document.createElement('div');
+  div.textContent = String(s);
+  return div.innerHTML;
+}
+
+// Search
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('searchInput').addEventListener('input', renderDevices);
+  loadConfig();
+
+  // Check if already connected
+  fetchDevices().then(() => {
+    if (connected) {
+      document.getElementById('disconnectBtn').style.display = 'block';
+      startPolling();
+    }
+  });
+
+  // Check notification status
+  if ('Notification' in window && Notification.permission === 'granted') {
+    document.getElementById('notifStatus').textContent = 'On';
+  }
+});
+
+// Register service worker
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js');
+}
+</script>
+
+</body>
+</html>
