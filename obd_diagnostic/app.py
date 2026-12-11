@@ -17,19 +17,19 @@ from obd_connection import OBDManager
 
 
 # ======================================================================
-# Colour scheme
+# Colour scheme — Blue & Black
 # ======================================================================
-BG = "#1a1a2e"
-BG_CARD = "#16213e"
-BG_INPUT = "#0f3460"
-FG = "#e6e6e6"
-FG_DIM = "#8d99ae"
-ACCENT = "#00b4d8"
-ACCENT_HOVER = "#48cae4"
-RED = "#e63946"
-GREEN = "#2ec4b6"
-YELLOW = "#ffd166"
-ORANGE = "#f4a261"
+BG = "#000000"
+BG_CARD = "#0a0a1a"
+BG_INPUT = "#0d1b2a"
+FG = "#e0e0e0"
+FG_DIM = "#6688aa"
+ACCENT = "#1e90ff"
+ACCENT_HOVER = "#4da6ff"
+RED = "#ff3333"
+GREEN = "#00cc66"
+YELLOW = "#ffaa00"
+ORANGE = "#ff6600"
 
 
 class OBDApp(tk.Tk):
