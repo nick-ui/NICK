@@ -132,8 +132,8 @@ class OBDApp(tk.Tk):
 
         ttk.Label(conn, text="Port:").pack(side="left", padx=(0, 4))
 
-        self.port_var = tk.StringVar(value="Auto-detect")
-        self.port_combo = ttk.Combobox(conn, textvariable=self.port_var, width=18, state="readonly")
+        self.port_var = tk.StringVar(value="COM10 — USB-SERIAL CH340")
+        self.port_combo = ttk.Combobox(conn, textvariable=self.port_var, width=28, state="readonly")
         self.port_combo.pack(side="left", padx=(0, 8))
 
         self.scan_btn = ttk.Button(conn, text="Scan Ports", command=self._scan_ports)
@@ -163,8 +163,9 @@ class OBDApp(tk.Tk):
         )
         self.log_text.pack(fill="x")
 
-        # Initial port scan
+        # Initial port scan and auto-connect to COM10
         self._scan_ports()
+        self.after(500, self._auto_connect)
 
     # ------------------------------------------------------------------
     # Live Data Tab
@@ -348,8 +349,24 @@ class OBDApp(tk.Tk):
         ports = self.obd.scan_ports()
         values = ["Auto-detect"] + [f"{p['device']} — {p['description']}" for p in ports]
         self.port_combo["values"] = values
-        self.port_combo.set("Auto-detect")
-        self._add_log(f"Found {len(ports)} serial port(s).")
+
+        # Default to COM10 (CH340 diagnostic cable) if present
+        com10 = [v for v in values if v.startswith("COM10")]
+        if com10:
+            self.port_combo.set(com10[0])
+            self._add_log(f"Found {len(ports)} port(s). Default: COM10 (diagnostic cable).")
+        else:
+            self.port_combo.set("Auto-detect")
+            self._add_log(f"Found {len(ports)} serial port(s). COM10 not found — using auto-detect.")
+
+    def _auto_connect(self):
+        """Auto-connect to COM10 on startup if available."""
+        selected = self.port_var.get()
+        if "COM10" in selected:
+            self._add_log("Auto-connecting to COM10...")
+            threading.Thread(target=self.obd.connect, args=("COM10",), daemon=True).start()
+        else:
+            self._add_log("COM10 not available. Connect manually or plug in the diagnostic cable.")
 
     def _toggle_connect(self):
         if self.obd.connected:
